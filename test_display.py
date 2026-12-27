@@ -13,9 +13,9 @@ from sl import SL_TIMEZONE, Departure
 NOW = datetime.datetime(2026, 12, 28, 7, 26, 40, tzinfo=SL_TIMEZONE)
 
 
-def bus(hour, minute, line='434', late=0, cancelled=False, live=True):
+def bus(hour, minute, line='163', late=0, cancelled=False, live=True):
     scheduled = NOW.replace(hour=hour, minute=minute, second=56)
-    return Departure('Slussen', scheduled, scheduled + timedelta(minutes=late), cancelled, line, live)
+    return Departure('Kärrtorp', scheduled, scheduled + timedelta(minutes=late), cancelled, line, live)
 
 
 def texts(now, departures, last_update=None, **kwargs):
@@ -39,9 +39,9 @@ def texts(now, departures, last_update=None, **kwargs):
 class BusTest(unittest.TestCase):
 
     def test_time_left(self):
-        t = texts(NOW, [bus(8, 55, '433'), bus(7, 53, late=2)])
+        t = texts(NOW, [bus(8, 55, '161'), bus(7, 53, late=2)])
         for expected in ('19', '21', '24', 'leave by 07:45', 'by 07:47', 'by 07:50', 'Live, 2 min late',
-                         'Then 433 at 08:55, leave by 08:45'):
+                         'Then 161 at 08:55, leave by 08:45'):
             self.assertIn(expected, t)
 
     def test_last_minute_and_too_late(self):
@@ -51,13 +51,13 @@ class BusTest(unittest.TestCase):
         self.assertIn('leave by 07:47', t)
 
     def test_moves_on_when_even_running_is_too_late(self):
-        departures = [bus(7, 55), bus(8, 55, '433')]
-        self.assertIn('434', texts(NOW.replace(minute=50), departures))
-        self.assertIn('433', texts(NOW.replace(minute=51), departures))
+        departures = [bus(7, 55), bus(8, 55, '161')]
+        self.assertIn('163', texts(NOW.replace(minute=50), departures))
+        self.assertIn('161', texts(NOW.replace(minute=51), departures))
 
     def test_cancelled(self):
-        t = texts(NOW, [bus(7, 53, cancelled=True), bus(8, 55, '433', live=False)])
-        for expected in ('434 at 07:53 cancelled', '~79', 'leave by 08:45'):
+        t = texts(NOW, [bus(7, 53, cancelled=True), bus(8, 55, '161', live=False)])
+        for expected in ('163 at 07:53 cancelled', '~79', 'leave by 08:45'):
             self.assertIn(expected, t)
 
     def test_out_of_contact(self):
@@ -71,7 +71,7 @@ class BusTest(unittest.TestCase):
 
     def test_fits(self):
         forecast = weather.Forecast(-12, -10, -21, ['Expect heavy sleet', 'from 09:00'])
-        texts(NOW, [bus(17, 55, '433X', live=False)], outside=-12.4, forecast=forecast, inside=-10,
+        texts(NOW, [bus(17, 55, '161X', live=False)], outside=-12.4, forecast=forecast, inside=-10,
               meeting=('Next meeting', 'None'))
         texts(NOW, [bus(9, 25, live=False)])
 

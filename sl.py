@@ -93,7 +93,6 @@ def fetch_departures(station):
     """
     9289 = Bredäng station
     1793 = Ålgrytevägen
-    4466 = Strömmadal
     """
     url = f"https://transport.integration.sl.se/v1/sites/{station['stop_id']}/departures"
     params = {'line': station.get('line'),  # None is left out: all lines
