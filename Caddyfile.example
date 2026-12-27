@@ -1,0 +1,9 @@
+# Put this inside your site in /etc/caddy/Caddyfile, before any handle without a path. Make the
+# hash with `caddy hash-password`; use a long random password, as anyone can try to guess it.
+redir /dashboard /dashboard/ 308
+handle_path /dashboard/* {
+	basic_auth {
+		pi <hash>
+	}
+	reverse_proxy 127.0.0.1:5000
+}

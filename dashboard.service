@@ -1,4 +1,5 @@
-# systemd user unit for the server. Change the path if needed, then:
+# systemd user unit for the server. Only this computer can reach it: Caddy serves it to others, see
+# Caddyfile.example. Change the path if needed, then:
 #   cp dashboard.service ~/.config/systemd/user/ && systemctl --user enable --now dashboard
 [Unit]
 Description=Marlinspike dashboard
@@ -6,7 +7,7 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=%h/dev/marlinspike-dashboard
-ExecStart=%h/dev/marlinspike-dashboard/.venv/bin/flask run --host=0.0.0.0
+ExecStart=%h/dev/marlinspike-dashboard/.venv/bin/waitress-serve --listen=127.0.0.1:5000 app:app
 Restart=always
 RestartSec=30
 

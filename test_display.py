@@ -3,8 +3,6 @@ import unittest
 from datetime import timedelta
 from unittest import mock
 
-import icalendar
-
 import display
 import meetings
 import weather
@@ -93,13 +91,13 @@ class WeatherTest(unittest.TestCase):
 
 class MeetingTest(unittest.TestCase):
 
-    def calendar(self, *events):
-        c = meetings.Calendar('https://calendar.google.com/calendar/ical/me%40example.com/private-x/basic.ics')
+    def calendar(self, *events, read=meetings.read):
         body = ''.join(f'BEGIN:VEVENT\r\nUID:{i}\r\nDTSTAMP:20261201T000000Z\r\n{e}\r\nEND:VEVENT\r\n'
                        for i, e in enumerate(events))
-        c.calendar = icalendar.Calendar.from_ical(
-            f'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\n{body}END:VCALENDAR\r\n')
-        c.update = lambda: None
+        ics = f'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\n{body}END:VCALENDAR\r\n'.encode()
+        c = meetings.Calendar('https://calendar.google.com/calendar/ical/me%40example.com/private-x/basic.ics')
+        c.starts, c.read_day = read(ics, NOW.date(), c.owner), NOW.date()
+        c.update = lambda today: None
         return c
 
     def test_first_and_next(self):
@@ -122,6 +120,24 @@ class MeetingTest(unittest.TestCase):
                           at_eight + 'ATTENDEE;PARTSTAT=DECLINED:mailto:me@example.com\r\n'
                                      'ATTENDEE;PARTSTAT=ACCEPTED:mailto:you@example.com')
         self.assertEqual(c.next_meeting(NOW), ('First meeting', 'None'))
+
+    def test_bad_events_are_skipped(self):
+        at_ten = 'DTSTART:20261228T090000Z\r\n'
+        with self.assertNoLogs('meetings', 'ERROR'):
+            c = self.calendar('DTSTART:20261228T083000Z\r\nDTEND:20261228T090000Z',
+                              'SUMMARY:No start',
+                              'DTSTART:garbage',
+                              at_ten + at_ten,
+                              at_ten + 'RRULE:FREQ=NOPE',
+                              at_ten + 'RRULE:FREQ=DAILY;INTERVAL=0',
+                              'DTSTART:19700101T000000Z\r\nRRULE:FREQ=SECONDLY',
+                              read=meetings.read_in_process)
+        self.assertEqual(c.next_meeting(NOW), ('First meeting', '09:30'))
+
+    def test_unreadable_or_old(self):
+        self.assertIsNone(meetings.read_in_process(b'not a calendar', NOW.date(), ''))
+        c = self.calendar()
+        self.assertEqual(c.next_meeting(NOW + timedelta(days=2)), ('First meeting', '?'))
 
 
 if __name__ == '__main__':

@@ -9,7 +9,7 @@ then build and run the image:
 
 ```bash
 docker build -f Dockerfile -t dashboard .
-docker run -p 5000:5000 dashboard
+docker run --env-file .env -p 127.0.0.1:5000:5000 dashboard
 ```
 
 Then visit `localhost:5000` in your browser.
@@ -23,16 +23,18 @@ have to leave for the next bus, the weather, the indoor temperature and your nex
 
 ```bash
 uv venv --python 3.12 .venv && uv pip install -p .venv -r requirements.txt
-.venv/bin/flask run --host=0.0.0.0
+.venv/bin/waitress-serve --listen=127.0.0.1:5000 app:app
 ```
 
-`dashboard.service` runs it at startup. There is no login: anyone on the network can see the picture.
+`dashboard.service` runs it at startup. The app has no login, and the picture tells when you leave home, so only this
+computer can reach it. Caddy serves it to others, with HTTPS and a password: see `Caddyfile.example`.
 
-On the Raspberry Pi, turn on SPI in `raspi-config`, copy this repo there, and run:
+On the Raspberry Pi, turn on SPI in `raspi-config`, copy this repo there, copy `pi/.env.example` to `pi/.env` and fill it in,
+and run:
 
 ```bash
 sudo apt install python3-pil python3-spidev python3-gpiozero python3-lgpio
-cd pi && python3 eink.py http://<server>:5000/display.png
+cd pi && chmod 600 .env && set -a && . ./.env && set +a && python3 eink.py
 ```
 
 `pi/eink.service` runs that at startup. `pi/waveshare_epd` is Waveshare's own driver, unchanged.

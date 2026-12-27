@@ -1,14 +1,18 @@
 """
 Shows the dashboard's picture on a Waveshare 7.5" V2 e-ink display.
 
-    python3 eink.py http://<server>:5000/display.png
+    DASHBOARD_URL=https://<server>/dashboard/display.png python3 eink.py
+
+DASHBOARD_USER and DASHBOARD_PASSWORD are its login, if it has one.
 
 Waveshare's rules for not damaging the panel: only a few partial refreshes in a row
 before a full one, put it to sleep between refreshes, and refresh it at least daily.
 """
+import base64
 import http.client
 import io
 import logging
+import os
 import signal
 import sys
 import threading
@@ -24,6 +28,7 @@ log = logging.getLogger('eink')
 FONT = Path(__file__).parent.parent / 'fonts' / 'Barlow-Bold.ttf'
 PARTIALS = 5  # partial refreshes between full ones
 NIGHT = range(0, 5)  # hours with an update only every half hour
+MAX_BYTES = 1_000_000
 FAILURES = 3  # failed fetches in a row before saying so on the display
 
 
@@ -57,11 +62,25 @@ class Panel():
             self.epd.sleep()
 
 
-def fetch(url):
-    with urllib.request.urlopen(url, timeout=20) as r:
-        image = Image.open(io.BytesIO(r.read()))
-        image.load()
+def fetch(request):
+    with urllib.request.urlopen(request, timeout=40) as r:
+        data = r.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise OSError('the picture is too large')
+    image = Image.open(io.BytesIO(data), formats=['PNG'])
+    if image.size != (800, 480):
+        raise OSError(f'the picture is {image.size}')
     return image.convert('1')
+
+
+def make_request(url, user, password):
+    request = urllib.request.Request(url)
+    if password:
+        if not url.startswith('https://'):
+            sys.exit('The password would be sent unencrypted: use https')
+        login = base64.b64encode(f'{user}:{password}'.encode()).decode()
+        request.add_unredirected_header('Authorization', f'Basic {login}')
+    return request
 
 
 def out_of_contact(image, since):
@@ -74,7 +93,7 @@ def out_of_contact(image, since):
     return image
 
 
-def main(url):
+def main(request):
     stop = threading.Event()
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stop.set())  # finish the refresh, so that the panel is asleep
@@ -86,7 +105,7 @@ def main(url):
         night = now.tm_hour in NIGHT
         if not night or now.tm_min % 30 == 0 or panel.shown is None:
             try:
-                image = fetch(url)
+                image = fetch(request)
                 since, failures = time.strftime('%H:%M', now), 0
                 panel.show(image, full=night)
             except (OSError, http.client.HTTPException) as e:
@@ -100,6 +119,6 @@ def main(url):
 
 if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
-    if len(sys.argv) != 2:
+    if 'DASHBOARD_URL' not in os.environ:
         sys.exit(__doc__)
-    main(sys.argv[1])
+    main(make_request(os.environ['DASHBOARD_URL'], os.getenv('DASHBOARD_USER', ''), os.getenv('DASHBOARD_PASSWORD')))
