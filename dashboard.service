@@ -1,0 +1,14 @@
+# systemd user unit for the server. Change the path if needed, then:
+#   cp dashboard.service ~/.config/systemd/user/ && systemctl --user enable --now dashboard
+[Unit]
+Description=Marlinspike dashboard
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/dev/marlinspike-dashboard
+ExecStart=%h/dev/marlinspike-dashboard/.venv/bin/flask run --host=0.0.0.0
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

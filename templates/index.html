@@ -6,8 +6,35 @@
 {% endblock %}
 
 {% block content %}
-  <h1>Data:</h1>
-  {{ weather_data.air_temperature }}°C
-  {{ weather_data.precipitation_rate }} mm/h
-  {{ weather_data.wind_speed }} ({{ weather_data.wind_speed_of_gust }}) m/s from {{ weather_data.wind_from_direction }} {{ degrees_to_direction(weather_data.wind_from_direction) }}
+  <h1>Weather</h1>
+  {% if weather_data %}
+    {{ weather_data.air_temperature }}°C
+    {{ weather_data.precipitation_rate }} mm/h
+    {{ weather_data.wind_speed }} ({{ weather_data.wind_speed_of_gust }}) m/s from {{ weather_data.wind_from_direction }} {{ degrees_to_direction(weather_data.wind_from_direction) }}
+  {% else %}
+    Weather unavailable
+  {% endif %}
+
+  <h1>Departures</h1>
+  {% for station in stations %}
+    <h2>{{ station.line }} {{ station.name }}</h2>
+    {% if station.departures is none %}
+      Departures unavailable
+    {% else %}
+      <ul>
+        {% for departure in station.departures %}
+          <li>
+            {{ departure.destination }}
+            {% if departure.cancelled %}
+              <s>{{ departure.scheduled.strftime('%H:%M') }}</s> cancelled
+            {% else %}
+              {{ departure.minutes_left() }} min
+            {% endif %}
+          </li>
+        {% else %}
+          <li>No departures in the next two hours</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  {% endfor %}
 {% endblock %}

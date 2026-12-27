@@ -1,9 +1,28 @@
-import json
-import requests
 import datetime
+import logging
+import requests
+from dataclasses import dataclass
+from zoneinfo import ZoneInfo
 
 
-rr_api_key = "9c7f3b82-ddd0-44ff-8ac3-f0a31e730e11"
+log = logging.getLogger(__name__)
+
+# SL gives local times without an offset, whatever timezone the server is in
+SL_TIMEZONE = ZoneInfo('Europe/Stockholm')
+
+
+@dataclass
+class Departure:
+    destination: str
+    scheduled: datetime.datetime
+    expected: datetime.datetime
+    cancelled: bool
+    line: str
+    live: bool  # expected is a prediction from tracking the vehicle, not just the timetable
+
+    def minutes_left(self):
+        delta = self.expected - datetime.datetime.now(datetime.timezone.utc)
+        return max(0, int(delta.total_seconds() // 60))
 
 
 class stations():
@@ -12,120 +31,103 @@ class stations():
         self.update_interval = update_interval
         self.stations = [{"name" : "Bredäng",
                           "stop_id": 9289,
-                          "rr_stop_id": 740021724,
                           "line": 13,
-                          "rr_line": 32,
-                          "direction": 1,
-                          "rr_direction": 740020757},
+                          "direction": 1},
                          {"name": "Ålgrytevägen",
                           "stop_id": 1793,
-                          "rr_stop_id": 740065618,
                           "line": 163,
-                          "rr_line": 128,
-                          "direction": 2,
-                          "rr_direction": 740000789}]
-        self.last_update = datetime.datetime.now()
-        self.update()
+                          "direction": 2}]
+        self.last_update = None
 
 
     def update(self):
         for station in self.stations:
-            realtime_departures, json = fetch_departures(station)
-            rr_departures, rr_json = fetch_departures_rr(station)
+            try:
+                station['departures'] = fetch_departures(station)
+            except (requests.RequestException, KeyError, ValueError) as e:
+                log.warning('Could not get departures for %s: %s', station['name'], e)
+                station['departures'] = None
+        self.last_update = datetime.datetime.now(datetime.timezone.utc)
 
 
-            station['realtime_departures'] = realtime_departures
-            station['scheduled_departures'] = rr_departures
-            station['json'] = json
-            station['rr_json'] = rr_json
-        self.last_update = datetime.datetime.now()
-
-
-    def times_to_next_departures(self):
+    def next_departures(self):
         """
-        This function returns a dictionary. The keys of the dictionary are the
-        line numbers of the public transport options tracked by the dashboard.
-        The contents of the dictionary items are two lists, the first list
-        is of (minutes, seconds) tuples of the time until the next
-        departures from the sl API which should give
-        realtime transit details.
-        The second list is (minutes, seconds) tuples of scheduled departures
-        from resrobot.
+        Returns the list of stations tracked by the dashboard, fetching new
+        departures if the last ones are older than update_interval seconds.
+        Each station's 'departures' is a list of Departure, or None if they
+        could not be fetched.
         """
-        if (datetime.datetime.now() - self.last_update).total_seconds() > self.update_interval:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if self.last_update is None or (now - self.last_update).total_seconds() > self.update_interval:
             self.update()
-
-        result = {}
-        for station in self.stations:
-            this_station = [station['line']]
-            realtime_deltas = []
-            scheduled_deltas = []
-            for departure in station['realtime_departures']:
-                delta = departure - datetime.datetime.now()
-                realtime_deltas.append(divmod(delta.total_seconds(), 60))
-            for departure in station['scheduled_departures']:
-                delta = departure - datetime.datetime.now()
-                scheduled_deltas.append(divmod(delta.total_seconds(), 60))
+        return self.stations
 
 
+class Stop():
+    """
+    All departures from one stop in one direction. Keeps the last known ones
+    when SL can't be reached.
+    """
 
-            result[station['line']] = [realtime_deltas, scheduled_deltas]
-        return result
+    def __init__(self, stop_id, direction, update_interval=30):
+        self.station = {'stop_id': stop_id, 'direction': direction, 'forecast': 1200}
+        self.update_interval = update_interval
+        self.departures = None
+        self.last_attempt = None
+        self.last_update = None
+
+
+    def update(self):
+        now = datetime.datetime.now(SL_TIMEZONE)
+        if self.last_attempt and (now - self.last_attempt).total_seconds() < self.update_interval:
+            return
+        self.last_attempt = now
+        try:
+            self.departures = fetch_departures(self.station)
+            self.last_update = now
+        except (requests.RequestException, KeyError, ValueError) as e:
+            log.warning('Could not get departures for stop %s: %s', self.station['stop_id'], e)
+
 
 def fetch_departures(station):
     """
     9289 = Bredäng station
     1793 = Ålgrytevägen
+    4466 = Strömmadal
     """
-    stop_id = station['stop_id']
-    url = f"https://transport.integration.sl.se/v1/sites/{stop_id}/departures"
-    headers = {'Content-type': 'application/json'}
-    params = {'line': str(station['line']),
-              'direction': str(station['direction']),
-              'forecast': '120'}
+    url = f"https://transport.integration.sl.se/v1/sites/{station['stop_id']}/departures"
+    params = {'line': station.get('line'),  # None is left out: all lines
+              'direction': station['direction'],
+              'forecast': station.get('forecast', 120)}
 
-    r = requests.get(url, headers=headers, params=params, timeout=5)
+    r = requests.get(url, params=params, timeout=5)
+    r.raise_for_status()
 
-    payload = json.loads(r.text)
+    departures = []
+    for i in r.json()['departures']:
+        scheduled = parse_time(i['scheduled'])
+        expected = parse_time(i['expected']) if 'expected' in i else scheduled
+        departures.append(Departure(i['destination'], scheduled, expected, is_cancelled(i),
+                                    i['line']['designation'], is_live(i)))
 
-    estimated_departures = []
-    for i in payload['departures']:
-        estimated_departures.append(
-            datetime.datetime.strptime(i['expected'], '%Y-%m-%dT%H:%M:%S'))
+    return departures
 
-    return estimated_departures, payload
 
-def fetch_departures_rr(station):
-    """
-    Bredäng = 740021724
-    Ålgrytevägen 740065618
-    """
-    station_id = str(station['rr_stop_id'])
-    url = f"https://api.resrobot.se/v2.1/departureBoard"
-    params = {'id': station['rr_stop_id'],
-              'accessId': rr_api_key,
-              'format': 'json',
-              'products': station['rr_line'],
-              'direction': station['rr_direction'], #code for Ropsten
-              'maxJourneys': '5'}
+def parse_time(time):
+    return datetime.datetime.strptime(time, '%Y-%m-%dT%H:%M:%S').replace(tzinfo=SL_TIMEZONE)
 
-    headers = {'Content-type': 'application/json'}
-    r = requests.get(url, params=params, headers=headers, timeout=5)
-    payload = r.json()
-    scheduled_departures = []
-    for departure in payload['Departure']:
-        dt = departure['date'] + 'T' + departure['time']
-        dep_time =  datetime.datetime.strptime(dt,  '%Y-%m-%dT%H:%M:%S')
-        scheduled_departures.append(dep_time)
 
-    return scheduled_departures, payload
+def is_cancelled(departure):
+    # A cancelled departure often still has the state EXPECTED, with the
+    # cancellation only given on its journey or in its deviations
+    return (departure['state'] == 'CANCELLED'
+            or departure['journey']['state'] == 'CANCELLED'
+            or any(d.get('consequence') == 'CANCELLED' for d in departure.get('deviations', [])))
 
-def search_station_rr(search_string):
-    url = f"https://api.resrobot.se/v2.1/location.name?input={search_string}&format=json&accessId={rr_api_key}"
-    params = {'input': search_string,
-              'format': "json",
-              'accessID': rr_api_key}
-    headers = {'Content-type': 'application/json'}
-    r = requests.get(url, headers=headers, timeout=5)
-    payload = json.loads(r.text)
-    return payload
+
+def is_live(departure):
+    # Without a prediction_state the vehicle isn't tracked yet, and expected
+    # just repeats the timetable
+    journey = departure['journey']
+    return (journey.get('prediction_state') == 'NORMAL'
+            and journey['state'] not in ('FASTPROGRESS', 'SLOWPROGRESS', 'NOPROGRESS'))
